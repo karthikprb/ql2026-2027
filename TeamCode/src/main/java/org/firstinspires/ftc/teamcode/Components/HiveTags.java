@@ -31,9 +31,9 @@ public class HiveTags {
     // =================================================================
     public static double CAMERA_UP_IN = 7;           // lens center height above the floor, inches
     public static double CAMERA_PITCH_DEG = 45;      // tilt UP from level (0 = level, 90 = straight up)
-    public static double CAMERA_FORWARD_IN = 0;      // PLACEHOLDER: lens ahead of the robot center (+) or behind (-)
-    public static double CAMERA_LEFT_IN = 0;         // PLACEHOLDER: lens left of the robot center (+) or right (-)
-    public static double CAMERA_YAW_DEG = 90;        // PLACEHOLDER: way the lens faces: 0 forward, +90 left, -90 right, 180 back
+    public static double CAMERA_FORWARD_IN = 0;      // lens ahead of the robot center (+) or behind (-)
+    public static double CAMERA_LEFT_IN = -6;        // lens left of the robot center (+) or right (-)
+    public static double CAMERA_YAW_DEG = 90;        // way the lens faces: 0 forward, +90 left, -90 right, 180 back
 
     // =================================================================
     //  UP / DOWN
@@ -47,16 +47,19 @@ public class HiveTags {
     //    The floor spot straight below the CENTER of each CELL's 4-tag sticker, once with
     //    that CELL UP and once with it DOWN. Measure with a plumb line or a laser level
     //    pointed straight up, from the A1 (audience-left) corner.
-    //    PLACEHOLDERS: copied from the goal spots in Shooter (UP and DOWN the same).
+    //    Red far and blue far UP: measured roughly (y = 88; each sticker is about 6 in past
+    //    its CELL's opening, which Shooter aims at, y = 81.4).
+    //    Audience CELLs UP: mirrored around the pivot (y = 72), not measured yet (PLACEHOLDER).
+    //    All DOWN spots are copies of UP (PLACEHOLDER until measured).
     // =================================================================
-    public static double RED_FAR_UP_X = 60,    RED_FAR_UP_Y = 81.4;
-    public static double RED_FAR_DOWN_X = 60,  RED_FAR_DOWN_Y = 81.4;
-    public static double RED_AUD_UP_X = 60,    RED_AUD_UP_Y = 62.6;
-    public static double RED_AUD_DOWN_X = 60,  RED_AUD_DOWN_Y = 62.6;
-    public static double BLUE_FAR_UP_X = 84,   BLUE_FAR_UP_Y = 81.4;
-    public static double BLUE_FAR_DOWN_X = 84, BLUE_FAR_DOWN_Y = 81.4;
-    public static double BLUE_AUD_UP_X = 84,   BLUE_AUD_UP_Y = 62.6;
-    public static double BLUE_AUD_DOWN_X = 84, BLUE_AUD_DOWN_Y = 62.6;
+    public static double RED_FAR_UP_X = 60,    RED_FAR_UP_Y = 88;
+    public static double RED_FAR_DOWN_X = 60,  RED_FAR_DOWN_Y = 88;
+    public static double RED_AUD_UP_X = 60,    RED_AUD_UP_Y = 56;
+    public static double RED_AUD_DOWN_X = 60,  RED_AUD_DOWN_Y = 56;
+    public static double BLUE_FAR_UP_X = 84,   BLUE_FAR_UP_Y = 88;
+    public static double BLUE_FAR_DOWN_X = 84, BLUE_FAR_DOWN_Y = 88;
+    public static double BLUE_AUD_UP_X = 84,   BLUE_AUD_UP_Y = 56;
+    public static double BLUE_AUD_DOWN_X = 84, BLUE_AUD_DOWN_Y = 56;
 
     // =================================================================
     //  CELLS AND TAG IDS (manual 9.9)
