@@ -16,8 +16,9 @@ import org.firstinspires.ftc.robotcore.external.navigation.Position;
 import java.util.List;
 
 /*
- * Camera check for BIOBUZZ: is the Limelight alive, and is it seeing the HIVE tags?
- * No drive motors or odometry are used, so you can push the robot around by hand.
+ * Camera check for BIOBUZZ: is the Limelight alive, is it seeing the HIVE tags, and
+ * which CELL of each HIVE is up? No drive motors or odometry are used, so you can push
+ * the robot around by hand.
  *
  * HIVE tags (manual 9.9): 4 tags per CELL, stuck on the CELL's bottom, facing the floor.
  *   30-33  red  CELL, far side (opposite the audience)
@@ -25,18 +26,26 @@ import java.util.List;
  *   38-41  blue CELL, audience side
  *   42-45  blue CELL, far side
  *
+ * HOW "UP" IS FOUND: the Limelight (Full 3D) gives each tag's height above the floor.
+ * The up CELL sits several inches higher than the down one, so ONE CELL in view is
+ * enough: if it's up, the other CELL of that HIVE is down, and the other way round.
+ * The height doesn't change as the robot turns, so this works from any angle.
+ *
  * What to check, in order:
  *  1. "Connected" and "Running" are true and FPS is above 0. If not: check the USB
  *     cable and that the device is named "limelight" in the config.
  *  2. Pipeline type says fiducial / AprilTag. If not, dpad up / down to the right
  *     pipeline (then put that number in PIPELINE).
  *  3. Drive to each spot you shoot from. Every HIVE tag in view is listed with its
- *     CELL. If it says "NOT a HIVE tag", the pipeline is picking up other tags: set
- *     its ID filter to 30-45 in the Limelight web UI.
- *  4. When both CELLs of a HIVE are in view, "Up CELL (guess)" names the one whose
- *     tags are higher in the image. Tip the HIVE by hand and make sure the guess flips.
- *  5. "Dist (in)" only shows when Full 3D is on (Advanced tab) with the tag size set
- *     to 3.25 in (82.55 mm). Tape-measure one to check it.
+ *     CELL. If it says "NOT a HIVE tag", set the pipeline's ID filter to 30-45.
+ *  4. Each tag shows "h", its height in inches. If it shows "h --", turn on Full 3D
+ *     (Advanced tab) and fill in the camera pose (forward / side / up / pitch / yaw).
+ *  5. Check the height is steady: park under one CELL, then drive closer and farther.
+ *     It should stay within about 2 in. If it drifts with distance, the camera's Up or
+ *     Pitch in the Limelight web UI is wrong. Fix that before step 6.
+ *  6. CALIBRATE UP_HEIGHT_IN: write down a CELL's height while it's up, tip the HIVE by
+ *     hand, write it down while it's down. Set UP_HEIGHT_IN halfway between the two.
+ *     Then tip the HIVE back and forth and make sure the "up" CELL follows it.
  *
  * Controls (gamepad 1): dpad up / down = next / previous pipeline.
  */
@@ -46,6 +55,11 @@ public class HiveTagTest extends LinearOpMode {
     public static String LIMELIGHT_NAME = "limelight";
     public static int PIPELINE = 4;                  // same pipeline as "Limelight Tag Localization"
     public static double MAX_STALENESS_MS = 100;     // older than this = feed is frozen
+
+    // A CELL whose tags are higher than this (inches above the floor) is UP.
+    // PLACEHOLDER: starts at the HIVE's pivot height (43.95 in). Set it halfway between a
+    // CELL's measured up and down heights (step 6 above).
+    public static double UP_HEIGHT_IN = 44;
 
     private enum Cell {
         RED_FAR("Red far"), RED_AUDIENCE("Red audience"),
@@ -63,6 +77,11 @@ public class HiveTagTest extends LinearOpMode {
         if (id >= 42 && id <= 45) return Cell.BLUE_FAR;
         return null;
     }
+
+    // Per CELL, refilled every loop: tags seen, and the sum / count of their heights.
+    private final int[] tagCount = new int[Cell.values().length];
+    private final double[] heightSum = new double[Cell.values().length];
+    private final int[] heightCount = new int[Cell.values().length];
 
     @Override
     public void runOpMode() {
@@ -111,6 +130,10 @@ public class HiveTagTest extends LinearOpMode {
     }
 
     private void showTags(TelemetryManager t, LLResult result) {
+        java.util.Arrays.fill(tagCount, 0);
+        java.util.Arrays.fill(heightSum, 0);
+        java.util.Arrays.fill(heightCount, 0);
+
         t.addLine("----- Tags -----");
         if (result == null) {
             t.addData("Result", "none yet (camera still starting?)");
@@ -129,54 +152,80 @@ public class HiveTagTest extends LinearOpMode {
         }
         t.addData("Tags in view", tags.size());
 
-        // Average vertical angle (ty) of each CELL's tags: the higher CELL is the up one.
-        double[] tySum = new double[Cell.values().length];
-        int[] count = new int[Cell.values().length];
-
         for (LLResultTypes.FiducialResult tag : tags) {
             int id = tag.getFiducialId();
             Cell cell = cellFor(id);
             String where = cell == null ? "NOT a HIVE tag" : cell.label + " CELL";
 
-            String line = String.format("tx %.1f  ty %.1f  area %.2f%%",
+            double heightIn = tagHeightIn(tag);
+            String line = String.format("h %s  tx %.1f  ty %.1f  area %.3f%%",
+                    Double.isNaN(heightIn) ? "--" : String.format("%.1f in", heightIn),
                     tag.getTargetXDegrees(), tag.getTargetYDegrees(), tag.getTargetArea());
-            double distIn = distanceIn(tag);
-            if (distIn > 0) line += String.format("  dist %.1f in", distIn);
             t.addData("Tag " + id + " (" + where + ")", line);
 
             if (cell != null) {
-                tySum[cell.ordinal()] += tag.getTargetYDegrees();
-                count[cell.ordinal()]++;
+                tagCount[cell.ordinal()]++;
+                if (!Double.isNaN(heightIn)) {
+                    heightSum[cell.ordinal()] += heightIn;
+                    heightCount[cell.ordinal()]++;
+                }
+            }
+        }
+
+        t.addLine("----- CELLs (up if higher than " + UP_HEIGHT_IN + " in) -----");
+        for (Cell cell : Cell.values()) {
+            int i = cell.ordinal();
+            if (tagCount[i] == 0) continue;
+            if (heightCount[i] == 0) {
+                t.addData(cell.label, tagCount[i] + " tags, no height: turn on Full 3D and set the camera pose");
+            } else {
+                double h = heightSum[i] / heightCount[i];
+                t.addData(cell.label, String.format("%s  (height %.1f in, %d tags)",
+                        h > UP_HEIGHT_IN ? "UP" : "DOWN", h, heightCount[i]));
             }
         }
 
         t.addLine("----- HIVEs -----");
-        showHive(t, "Red HIVE", Cell.RED_FAR, Cell.RED_AUDIENCE, tySum, count);
-        showHive(t, "Blue HIVE", Cell.BLUE_FAR, Cell.BLUE_AUDIENCE, tySum, count);
+        showHive(t, "Red HIVE", Cell.RED_FAR, Cell.RED_AUDIENCE);
+        showHive(t, "Blue HIVE", Cell.BLUE_FAR, Cell.BLUE_AUDIENCE);
     }
 
-    private void showHive(TelemetryManager t, String name, Cell a, Cell b, double[] tySum, int[] count) {
-        int na = count[a.ordinal()], nb = count[b.ordinal()];
-        String seen = a.label + ": " + na + " tags, " + b.label + ": " + nb + " tags";
-        if (na == 0 && nb == 0) {
-            t.addData(name, "not in view");
-        } else if (na == 0 || nb == 0) {
-            t.addData(name, seen + "  (need both CELLs to guess which is up)");
+    /** TRUE / FALSE if the CELL's tags were seen with a height this loop, null if not. */
+    private Boolean isUp(Cell cell) {
+        int i = cell.ordinal();
+        if (heightCount[i] == 0) return null;
+        return heightSum[i] / heightCount[i] > UP_HEIGHT_IN;
+    }
+
+    private void showHive(TelemetryManager t, String name, Cell a, Cell b) {
+        Boolean aUp = isUp(a), bUp = isUp(b);
+        if (aUp == null && bUp == null) {
+            t.addData(name, "no CELL with a height in view");
+        } else if (aUp != null && bUp != null) {
+            if (!aUp.equals(bUp)) {
+                t.addData(name, (aUp ? a : b).label + " CELL up  (both CELLs agree)");
+            } else {
+                t.addData(name, "both CELLs read " + (aUp ? "UP" : "DOWN")
+                        + ": UP_HEIGHT_IN needs calibrating");
+            }
         } else {
-            double tyA = tySum[a.ordinal()] / na, tyB = tySum[b.ordinal()] / nb;
-            Cell up = tyA > tyB ? a : b;
-            t.addData(name, seen);
-            t.addData(name + " up CELL (guess)", String.format("%s  (ty %.1f vs %.1f)", up.label,
-                    Math.max(tyA, tyB), Math.min(tyA, tyB)));
+            Cell seen = aUp != null ? a : b;
+            Cell other = seen == a ? b : a;
+            boolean seenUp = aUp != null ? aUp : bUp;
+            t.addData(name, (seenUp ? seen : other).label + " CELL up  (from the "
+                    + seen.label + " CELL)");
         }
     }
 
-    /** Camera-to-tag distance in inches, or -1 if Full 3D is off (pose comes back all zeros). */
-    private static double distanceIn(LLResultTypes.FiducialResult tag) {
-        Pose3D pose = tag.getCameraPoseTargetSpace();
-        if (pose == null) return -1;
+    /**
+     * The tag's height above the floor in inches (tag position in robot space, Z = up),
+     * or NaN if Full 3D is off (the pose comes back all zeros).
+     */
+    private static double tagHeightIn(LLResultTypes.FiducialResult tag) {
+        Pose3D pose = tag.getTargetPoseRobotSpace();
+        if (pose == null) return Double.NaN;
         Position p = pose.getPosition().toUnit(DistanceUnit.INCH);
-        double d = Math.sqrt(p.x * p.x + p.y * p.y + p.z * p.z);
-        return d < 1e-3 ? -1 : d;
+        if (Math.sqrt(p.x * p.x + p.y * p.y + p.z * p.z) < 1e-3) return Double.NaN;
+        return p.z;
     }
 }
