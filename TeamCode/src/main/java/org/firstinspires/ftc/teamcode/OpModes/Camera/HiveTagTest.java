@@ -43,8 +43,11 @@ import java.util.List;
  *   - Lost after its height dropped more than FALL_DROP_IN from its highest reading
  *     (it was falling when the tags went out of view) -> marked DOWN.
  *   - Seen again -> the live reading replaces whatever was remembered.
- * The HIVE line uses the newest information: a CELL in view beats a remembered one,
- * then the most recently seen CELL wins. Gamepad 1 X forgets everything.
+ * The two CELLs of a HIVE are ALWAYS opposite (one up, one down). The CELL with the newest
+ * information decides: a CELL in view beats a remembered one, then the most recently seen
+ * CELL wins, and the other CELL is set to the opposite ("opposite of ..."). If both CELLs
+ * are in view and read the same, the one farther from UP_HEIGHT_IN is trusted (and the
+ * HIVE line says to check UP_HEIGHT_IN). Gamepad 1 X forgets everything.
  *
  * What to check, in order:
  *  1. "Connected" and "Running" are true and FPS is above 0. If not: check the USB
@@ -118,6 +121,8 @@ public class HiveTagTest extends LinearOpMode {
         double lastHeight = Double.NaN;     // height the last time it was seen
         long lastSeenMs = 0;
         String why = "";                    // "live", "out of view" or "lost while falling"
+        boolean inferred = false;           // true = state set as the opposite of the other CELL
+        Cell inferredFrom = null;
     }
 
     private static final int CELLS = Cell.values().length;
@@ -162,11 +167,13 @@ public class HiveTagTest extends LinearOpMode {
 
             long now = System.currentTimeMillis();
             for (Cell cell : Cell.values()) updateMemory(cell, now);
+            String redNote = resolveHive(Cell.RED_FAR, Cell.RED_AUDIENCE);
+            String blueNote = resolveHive(Cell.BLUE_FAR, Cell.BLUE_AUDIENCE);
             showCells(telemetryM, now);
 
             telemetryM.addLine("----- HIVEs -----");
-            showHive(telemetryM, "Red HIVE", Cell.RED_FAR, Cell.RED_AUDIENCE);
-            showHive(telemetryM, "Blue HIVE", Cell.BLUE_FAR, Cell.BLUE_AUDIENCE);
+            showHive(telemetryM, "Red HIVE", Cell.RED_FAR, Cell.RED_AUDIENCE, redNote);
+            showHive(telemetryM, "Blue HIVE", Cell.BLUE_FAR, Cell.BLUE_AUDIENCE, blueNote);
             telemetryM.update(telemetry);
         }
 
@@ -251,12 +258,14 @@ public class HiveTagTest extends LinearOpMode {
             m.inView = true;
             m.lastSeenMs = now;
             m.why = "live";
+            m.inferred = false;
         } else if (m.inView) {
             // Just went out of view. If it was falling, it's DOWN; otherwise keep what we had.
             m.inView = false;
             if (m.lastHeight < m.peakHeight - FALL_DROP_IN) {
                 m.up = false;
                 m.why = "lost while falling";
+                m.inferred = false;
             } else {
                 m.why = "out of view";
             }
@@ -272,6 +281,9 @@ public class HiveTagTest extends LinearOpMode {
                 t.addData(cell.label, tagCount[i] + " tags, no height: turn on Full 3D (Advanced tab)");
             } else if (m.up == null) {
                 t.addData(cell.label, "not seen yet");
+            } else if (m.inferred) {
+                t.addData(cell.label, (m.up ? "UP" : "DOWN") + "  (opposite of the "
+                        + m.inferredFrom.label + " CELL)");
             } else if (m.inView) {
                 t.addData(cell.label, String.format("%s  (live, height %.1f in, %d tags)",
                         m.up ? "UP" : "DOWN", m.lastHeight, heightCount[i]));
@@ -282,30 +294,47 @@ public class HiveTagTest extends LinearOpMode {
         }
     }
 
-    private void showHive(TelemetryManager t, String name, Cell a, Cell b) {
+    /**
+     * Makes the HIVE's two CELLs opposite: picks the CELL with the newest information and
+     * sets the other one to its opposite. Returns a note for the HIVE line ("" if none).
+     */
+    private String resolveHive(Cell a, Cell b) {
         CellMemory ma = memory[a.ordinal()], mb = memory[b.ordinal()];
-        if (ma.up == null && mb.up == null) {
+        boolean aUsable = ma.up != null && !ma.inferred;
+        boolean bUsable = mb.up != null && !mb.inferred;
+        if (!aUsable && !bUsable) return "";
+
+        String note = "";
+        boolean useA;
+        if (aUsable && bUsable && ma.inView && mb.inView && ma.up.equals(mb.up)) {
+            // Both live and both say the same: trust the one farther from the threshold.
+            useA = Math.abs(ma.lastHeight - UP_HEIGHT_IN) >= Math.abs(mb.lastHeight - UP_HEIGHT_IN);
+            note = ", both read " + (ma.up ? "UP" : "DOWN") + ": check UP_HEIGHT_IN";
+        } else {
+            // Newest information wins: a CELL in view beats a remembered one, then the latest seen.
+            useA = aUsable && (!bUsable || ma.inView
+                    || (!mb.inView && ma.lastSeenMs >= mb.lastSeenMs));
+        }
+
+        CellMemory src = useA ? ma : mb;
+        CellMemory other = useA ? mb : ma;
+        other.up = !src.up;
+        other.inferred = true;
+        other.inferredFrom = useA ? a : b;
+        return note;
+    }
+
+    private void showHive(TelemetryManager t, String name, Cell a, Cell b, String note) {
+        CellMemory ma = memory[a.ordinal()], mb = memory[b.ordinal()];
+        if (ma.up == null || mb.up == null) {
             t.addData(name, "not seen yet");
             return;
         }
-        if (ma.inView && mb.inView) {
-            if (!ma.up.equals(mb.up)) {
-                t.addData(name, (ma.up ? a : b).label + " CELL up  (live, both CELLs agree)");
-            } else {
-                t.addData(name, "both CELLs read " + (ma.up ? "UP" : "DOWN")
-                        + ": UP_HEIGHT_IN needs calibrating");
-            }
-            return;
-        }
-        // Newest information wins: a CELL in view beats a remembered one, then the latest seen.
-        boolean useA = ma.up != null && (mb.up == null || ma.inView
-                || (!mb.inView && ma.lastSeenMs >= mb.lastSeenMs));
-        Cell src = useA ? a : b;
-        Cell other = useA ? b : a;
-        CellMemory m = useA ? ma : mb;
-        Cell upCell = m.up ? src : other;
+        Cell upCell = ma.up ? a : b;
+        Cell src = ma.inferred ? b : a;
+        CellMemory m = memory[src.ordinal()];
         t.addData(name, upCell.label + " CELL up  (" + (m.inView ? "live" : "remembered")
-                + ", from the " + src.label + " CELL)");
+                + ", from the " + src.label + " CELL" + note + ")");
     }
 
     /**
