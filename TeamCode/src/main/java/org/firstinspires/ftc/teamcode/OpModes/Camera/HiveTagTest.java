@@ -26,10 +26,15 @@ import java.util.List;
  *   38-41  blue CELL, audience side
  *   42-45  blue CELL, far side
  *
- * HOW "UP" IS FOUND: the Limelight (Full 3D) gives each tag's height above the floor.
- * The up CELL sits several inches higher than the down one, so ONE CELL in view is
- * enough: if it's up, the other CELL of that HIVE is down, and the other way round.
- * The height doesn't change as the robot turns, so this works from any angle.
+ * HOW "UP" IS FOUND: each tag's height above the floor. The up CELL sits several inches
+ * higher than the down one, so ONE CELL in view is enough: if it's up, the other CELL of
+ * that HIVE is down, and the other way round.
+ *
+ * The height is worked out HERE, from the tag's position relative to the camera (Full 3D)
+ * plus CAMERA_UP_IN and CAMERA_PITCH_DEG below. It does not use the Limelight's camera
+ * pose (LL Forward / Right / Up / Roll / Pitch / Yaw), so which way the camera faces
+ * (forward, side) doesn't matter. The Limelight's own number is shown as "LL" only to
+ * compare. Assumes the camera is mounted upright (not rolled onto its side).
  *
  * What to check, in order:
  *  1. "Connected" and "Running" are true and FPS is above 0. If not: check the USB
@@ -39,10 +44,16 @@ import java.util.List;
  *  3. Drive to each spot you shoot from. Every HIVE tag in view is listed with its
  *     CELL. If it says "NOT a HIVE tag", set the pipeline's ID filter to 30-45.
  *  4. Each tag shows "h", its height in inches. If it shows "h --", turn on Full 3D
- *     (Advanced tab) and fill in the camera pose (forward / side / up / pitch / yaw).
- *  5. Check the height is steady: park under one CELL, then drive closer and farther.
- *     It should stay within about 2 in. If it drifts with distance, the camera's Up or
- *     Pitch in the Limelight web UI is wrong. Fix that before step 6.
+ *     (Advanced tab) and set the tag size to 82.55 mm.
+ *     "cam" is the tag's position from the camera in inches: z = straight out (about the
+ *     tape-measured distance), y = NEGATIVE when the tag is above the image center.
+ *  5. Set CAMERA_UP_IN (lens height) and CAMERA_PITCH_DEG (tilt up) from the robot.
+ *     Then park under one CELL and push the robot closer and farther: the height should
+ *     stay within about 2 in.
+ *       - Reads HIGHER from farther away -> lower CAMERA_PITCH_DEG a few degrees.
+ *       - Reads LOWER from farther away  -> raise CAMERA_PITCH_DEG.
+ *       - Steady but off by a fixed amount -> fix CAMERA_UP_IN.
+ *     Fix this before step 6.
  *  6. CALIBRATE UP_HEIGHT_IN: write down a CELL's height while it's up, tip the HIVE by
  *     hand, write it down while it's down. Set UP_HEIGHT_IN halfway between the two.
  *     Then tip the HIVE back and forth and make sure the "up" CELL follows it.
@@ -55,6 +66,10 @@ public class HiveTagTest extends LinearOpMode {
     public static String LIMELIGHT_NAME = "limelight";
     public static int PIPELINE = 4;                  // same pipeline as "Limelight Tag Localization"
     public static double MAX_STALENESS_MS = 100;     // older than this = feed is frozen
+
+    // Where the camera is, for the height math (step 5).
+    public static double CAMERA_UP_IN = 7;           // lens center height above the floor, inches
+    public static double CAMERA_PITCH_DEG = 45;      // tilt UP from level, degrees (0 = level, 90 = straight up)
 
     // A CELL whose tags are higher than this (inches above the floor) is UP.
     // PLACEHOLDER: starts at the HIVE's pivot height (43.95 in). Set it halfway between a
@@ -158,8 +173,11 @@ public class HiveTagTest extends LinearOpMode {
             String where = cell == null ? "NOT a HIVE tag" : cell.label + " CELL";
 
             double heightIn = tagHeightIn(tag);
-            String line = String.format("h %s  tx %.1f  ty %.1f  area %.3f%%",
-                    Double.isNaN(heightIn) ? "--" : String.format("%.1f in", heightIn),
+            double llHeightIn = llTagHeightIn(tag);
+            Position cam = cameraSpaceIn(tag);
+            String line = String.format("h %s (LL %s)  cam x %s  tx %.1f  ty %.1f  area %.3f%%",
+                    inches(heightIn), inches(llHeightIn),
+                    cam == null ? "--" : String.format("%.0f y %.0f z %.0f", cam.x, cam.y, cam.z),
                     tag.getTargetXDegrees(), tag.getTargetYDegrees(), tag.getTargetArea());
             t.addData("Tag " + id + " (" + where + ")", line);
 
@@ -177,7 +195,7 @@ public class HiveTagTest extends LinearOpMode {
             int i = cell.ordinal();
             if (tagCount[i] == 0) continue;
             if (heightCount[i] == 0) {
-                t.addData(cell.label, tagCount[i] + " tags, no height: turn on Full 3D and set the camera pose");
+                t.addData(cell.label, tagCount[i] + " tags, no height: turn on Full 3D (Advanced tab)");
             } else {
                 double h = heightSum[i] / heightCount[i];
                 t.addData(cell.label, String.format("%s  (height %.1f in, %d tags)",
@@ -218,14 +236,39 @@ public class HiveTagTest extends LinearOpMode {
     }
 
     /**
-     * The tag's height above the floor in inches (tag position in robot space, Z = up),
-     * or NaN if Full 3D is off (the pose comes back all zeros).
+     * The tag's height above the floor in inches, from its position relative to the camera
+     * and CAMERA_UP_IN / CAMERA_PITCH_DEG. NaN if Full 3D is off.
+     *
+     * Camera space: +x right, +y DOWN, +z straight out of the lens. Tilting the camera up by
+     * pitch p turns "up in the image" (-y) and "straight out" (z) toward the real up
+     * direction, so the tag is (-y cos p + z sin p) above the lens.
      */
     private static double tagHeightIn(LLResultTypes.FiducialResult tag) {
-        Pose3D pose = tag.getTargetPoseRobotSpace();
-        if (pose == null) return Double.NaN;
+        Position p = cameraSpaceIn(tag);
+        if (p == null) return Double.NaN;
+        double pitch = Math.toRadians(CAMERA_PITCH_DEG);
+        return CAMERA_UP_IN + (-p.y * Math.cos(pitch) + p.z * Math.sin(pitch));
+    }
+
+    /** The tag's position from the camera in inches, or null if Full 3D is off (all zeros). */
+    private static Position cameraSpaceIn(LLResultTypes.FiducialResult tag) {
+        return nonZeroInches(tag.getTargetPoseCameraSpace());
+    }
+
+    /** The Limelight's own height (tag in robot space, Z = up, uses the web UI camera pose). */
+    private static double llTagHeightIn(LLResultTypes.FiducialResult tag) {
+        Position p = nonZeroInches(tag.getTargetPoseRobotSpace());
+        return p == null ? Double.NaN : p.z;
+    }
+
+    private static Position nonZeroInches(Pose3D pose) {
+        if (pose == null) return null;
         Position p = pose.getPosition().toUnit(DistanceUnit.INCH);
-        if (Math.sqrt(p.x * p.x + p.y * p.y + p.z * p.z) < 1e-3) return Double.NaN;
-        return p.z;
+        if (Math.sqrt(p.x * p.x + p.y * p.y + p.z * p.z) < 1e-3) return null;
+        return p;
+    }
+
+    private static String inches(double v) {
+        return Double.isNaN(v) ? "--" : String.format("%.1f in", v);
     }
 }
