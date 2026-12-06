@@ -12,6 +12,8 @@ import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.Pose3D;
 import org.firstinspires.ftc.robotcore.external.navigation.Position;
+import org.firstinspires.ftc.teamcode.Components.HiveTags;
+import org.firstinspires.ftc.teamcode.Components.HiveTags.Cell;
 
 import java.util.Arrays;
 import java.util.List;
@@ -32,7 +34,7 @@ import java.util.List;
  * that HIVE is down, and the other way round.
  *
  * The height is worked out HERE, from the tag's position relative to the camera (Full 3D)
- * plus CAMERA_UP_IN and CAMERA_PITCH_DEG below. It does not use the Limelight's camera
+ * plus HiveTags.CAMERA_UP_IN and HiveTags.CAMERA_PITCH_DEG. It does not use the Limelight's camera
  * pose (LL Forward / Right / Up / Roll / Pitch / Yaw), so which way the camera faces
  * (forward, side) doesn't matter. The Limelight's own number is shown as "LL" only to
  * compare. Assumes the camera is mounted upright (not rolled onto its side).
@@ -46,8 +48,8 @@ import java.util.List;
  * The two CELLs of a HIVE are ALWAYS opposite (one up, one down). The CELL with the newest
  * information decides: a CELL in view beats a remembered one, then the most recently seen
  * CELL wins, and the other CELL is set to the opposite ("opposite of ..."). If both CELLs
- * are in view and read the same, the one farther from UP_HEIGHT_IN is trusted (and the
- * HIVE line says to check UP_HEIGHT_IN). Gamepad 1 X forgets everything.
+ * are in view and read the same, the one farther from HiveTags.UP_HEIGHT_IN is trusted (and the
+ * HIVE line says to check HiveTags.UP_HEIGHT_IN). Gamepad 1 X forgets everything.
  *
  * What to check, in order:
  *  1. "Connected" and "Running" are true and FPS is above 0. If not: check the USB
@@ -60,15 +62,15 @@ import java.util.List;
  *     (Advanced tab) and set the tag size to 82.55 mm.
  *     "cam" is the tag's position from the camera in inches: z = straight out (about the
  *     tape-measured distance), y = NEGATIVE when the tag is above the image center.
- *  5. Set CAMERA_UP_IN (lens height) and CAMERA_PITCH_DEG (tilt up) from the robot.
+ *  5. Set HiveTags.CAMERA_UP_IN (lens height) and HiveTags.CAMERA_PITCH_DEG (tilt up) from the robot.
  *     Then park under one CELL and push the robot closer and farther: the height should
  *     stay within about 2 in.
- *       - Reads HIGHER from farther away -> lower CAMERA_PITCH_DEG a few degrees.
- *       - Reads LOWER from farther away  -> raise CAMERA_PITCH_DEG.
- *       - Steady but off by a fixed amount -> fix CAMERA_UP_IN.
+ *       - Reads HIGHER from farther away -> lower HiveTags.CAMERA_PITCH_DEG a few degrees.
+ *       - Reads LOWER from farther away  -> raise HiveTags.CAMERA_PITCH_DEG.
+ *       - Steady but off by a fixed amount -> fix HiveTags.CAMERA_UP_IN.
  *     Fix this before step 6.
- *  6. CALIBRATE UP_HEIGHT_IN: write down a CELL's height while it's up, tip the HIVE by
- *     hand, write it down while it's down. Set UP_HEIGHT_IN halfway between the two.
+ *  6. CALIBRATE HiveTags.UP_HEIGHT_IN: write down a CELL's height while it's up, tip the HIVE by
+ *     hand, write it down while it's down. Set HiveTags.UP_HEIGHT_IN halfway between the two.
  *     Then tip the HIVE back and forth and make sure the "up" CELL follows it.
  *  7. Check the memory: with the CELL up, tip the HIVE so it falls out of view. Its line
  *     should switch to "DOWN (lost while falling ...)". If it stays UP, lower FALL_DROP_IN.
@@ -83,35 +85,12 @@ public class HiveTagTest extends LinearOpMode {
     public static int PIPELINE = 4;                  // same pipeline as "Limelight Tag Localization"
     public static double MAX_STALENESS_MS = 100;     // older than this = feed is frozen, its tags are ignored
 
-    // Where the camera is, for the height math (step 5).
-    public static double CAMERA_UP_IN = 7;           // lens center height above the floor, inches
-    public static double CAMERA_PITCH_DEG = 45;      // tilt UP from level, degrees (0 = level, 90 = straight up)
-
-    // A CELL whose tags are higher than this (inches above the floor) is UP.
-    // PLACEHOLDER: starts at the HIVE's pivot height (43.95 in). Set it halfway between a
-    // CELL's measured up and down heights (step 6 above).
-    public static double UP_HEIGHT_IN = 44;
+    // The camera position (lens height, tilt) and the up / down threshold are in HiveTags,
+    // shared with "Camera Test: Vision Pose".
 
     // Memory (step 7).
     public static double FALL_DROP_IN = 4;           // lost after dropping this far below its highest reading = DOWN
     public static double NEW_SIGHTING_MS = 500;      // out of view longer than this = the next sighting starts fresh
-
-    private enum Cell {
-        RED_FAR("Red far"), RED_AUDIENCE("Red audience"),
-        BLUE_AUDIENCE("Blue audience"), BLUE_FAR("Blue far");
-
-        final String label;
-        Cell(String label) { this.label = label; }
-    }
-
-    /** The CELL a tag ID is on, or null if it isn't a HIVE tag. */
-    private static Cell cellFor(int id) {
-        if (id >= 30 && id <= 33) return Cell.RED_FAR;
-        if (id >= 34 && id <= 37) return Cell.RED_AUDIENCE;
-        if (id >= 38 && id <= 41) return Cell.BLUE_AUDIENCE;
-        if (id >= 42 && id <= 45) return Cell.BLUE_FAR;
-        return null;
-    }
 
     /** What we last knew about one CELL. */
     private static class CellMemory {
@@ -223,7 +202,7 @@ public class HiveTagTest extends LinearOpMode {
 
         for (LLResultTypes.FiducialResult tag : tags) {
             int id = tag.getFiducialId();
-            Cell cell = cellFor(id);
+            Cell cell = HiveTags.cellFor(id);
             String where = cell == null ? "NOT a HIVE tag" : cell.label + " CELL";
 
             double heightIn = tagHeightIn(tag);
@@ -254,7 +233,7 @@ public class HiveTagTest extends LinearOpMode {
             boolean newSighting = !m.inView && now - m.lastSeenMs > NEW_SIGHTING_MS;
             m.peakHeight = (newSighting || Double.isNaN(m.peakHeight)) ? h : Math.max(m.peakHeight, h);
             m.lastHeight = h;
-            m.up = h > UP_HEIGHT_IN;
+            m.up = h > HiveTags.UP_HEIGHT_IN;
             m.inView = true;
             m.lastSeenMs = now;
             m.why = "live";
@@ -273,7 +252,7 @@ public class HiveTagTest extends LinearOpMode {
     }
 
     private void showCells(TelemetryManager t, long now) {
-        t.addLine("----- CELLs (up if higher than " + UP_HEIGHT_IN + " in) -----");
+        t.addLine("----- CELLs (up if higher than " + HiveTags.UP_HEIGHT_IN + " in) -----");
         for (Cell cell : Cell.values()) {
             int i = cell.ordinal();
             CellMemory m = memory[i];
@@ -308,8 +287,8 @@ public class HiveTagTest extends LinearOpMode {
         boolean useA;
         if (aUsable && bUsable && ma.inView && mb.inView && ma.up.equals(mb.up)) {
             // Both live and both say the same: trust the one farther from the threshold.
-            useA = Math.abs(ma.lastHeight - UP_HEIGHT_IN) >= Math.abs(mb.lastHeight - UP_HEIGHT_IN);
-            note = ", both read " + (ma.up ? "UP" : "DOWN") + ": check UP_HEIGHT_IN";
+            useA = Math.abs(ma.lastHeight - HiveTags.UP_HEIGHT_IN) >= Math.abs(mb.lastHeight - HiveTags.UP_HEIGHT_IN);
+            note = ", both read " + (ma.up ? "UP" : "DOWN") + ": check HiveTags.UP_HEIGHT_IN";
         } else {
             // Newest information wins: a CELL in view beats a remembered one, then the latest seen.
             useA = aUsable && (!bUsable || ma.inView
@@ -339,7 +318,7 @@ public class HiveTagTest extends LinearOpMode {
 
     /**
      * The tag's height above the floor in inches, from its position relative to the camera
-     * and CAMERA_UP_IN / CAMERA_PITCH_DEG. NaN if Full 3D is off.
+     * and HiveTags.CAMERA_UP_IN / HiveTags.CAMERA_PITCH_DEG. NaN if Full 3D is off.
      *
      * Camera space: +x right, +y DOWN, +z straight out of the lens. Tilting the camera up by
      * pitch p turns "up in the image" (-y) and "straight out" (z) toward the real up
@@ -347,14 +326,12 @@ public class HiveTagTest extends LinearOpMode {
      */
     private static double tagHeightIn(LLResultTypes.FiducialResult tag) {
         Position p = cameraSpaceIn(tag);
-        if (p == null) return Double.NaN;
-        double pitch = Math.toRadians(CAMERA_PITCH_DEG);
-        return CAMERA_UP_IN + (-p.y * Math.cos(pitch) + p.z * Math.sin(pitch));
+        return p == null ? Double.NaN : HiveTags.heightIn(p.y, p.z);
     }
 
     /** The tag's position from the camera in inches, or null if Full 3D is off (all zeros). */
     private static Position cameraSpaceIn(LLResultTypes.FiducialResult tag) {
-        return nonZeroInches(tag.getTargetPoseCameraSpace());
+        return HiveTags.cameraSpaceIn(tag);
     }
 
     /** The Limelight's own height (tag in robot space, Z = up, uses the web UI camera pose). */
