@@ -13,6 +13,7 @@ import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.Pose3D;
 import org.firstinspires.ftc.robotcore.external.navigation.Position;
 
+import java.util.Arrays;
 import java.util.List;
 
 /*
@@ -36,6 +37,15 @@ import java.util.List;
  * (forward, side) doesn't matter. The Limelight's own number is shown as "LL" only to
  * compare. Assumes the camera is mounted upright (not rolled onto its side).
  *
+ * MEMORY: a CELL often drops out of view when it tips down. Each CELL keeps its last
+ * known state until the camera sees it again:
+ *   - Lost while UP and steady (e.g. the robot turned away) -> stays UP.
+ *   - Lost after its height dropped more than FALL_DROP_IN from its highest reading
+ *     (it was falling when the tags went out of view) -> marked DOWN.
+ *   - Seen again -> the live reading replaces whatever was remembered.
+ * The HIVE line uses the newest information: a CELL in view beats a remembered one,
+ * then the most recently seen CELL wins. Gamepad 1 X forgets everything.
+ *
  * What to check, in order:
  *  1. "Connected" and "Running" are true and FPS is above 0. If not: check the USB
  *     cable and that the device is named "limelight" in the config.
@@ -57,15 +67,18 @@ import java.util.List;
  *  6. CALIBRATE UP_HEIGHT_IN: write down a CELL's height while it's up, tip the HIVE by
  *     hand, write it down while it's down. Set UP_HEIGHT_IN halfway between the two.
  *     Then tip the HIVE back and forth and make sure the "up" CELL follows it.
+ *  7. Check the memory: with the CELL up, tip the HIVE so it falls out of view. Its line
+ *     should switch to "DOWN (lost while falling ...)". If it stays UP, lower FALL_DROP_IN.
+ *     Then turn the robot away from an UP CELL: it should stay UP ("out of view").
  *
- * Controls (gamepad 1): dpad up / down = next / previous pipeline.
+ * Controls (gamepad 1): dpad up / down = next / previous pipeline, X = forget all CELLs.
  */
 @TeleOp(name = "Camera Test: Hive Tags", group = "Test")
 public class HiveTagTest extends LinearOpMode {
 
     public static String LIMELIGHT_NAME = "limelight";
     public static int PIPELINE = 4;                  // same pipeline as "Limelight Tag Localization"
-    public static double MAX_STALENESS_MS = 100;     // older than this = feed is frozen
+    public static double MAX_STALENESS_MS = 100;     // older than this = feed is frozen, its tags are ignored
 
     // Where the camera is, for the height math (step 5).
     public static double CAMERA_UP_IN = 7;           // lens center height above the floor, inches
@@ -75,6 +88,10 @@ public class HiveTagTest extends LinearOpMode {
     // PLACEHOLDER: starts at the HIVE's pivot height (43.95 in). Set it halfway between a
     // CELL's measured up and down heights (step 6 above).
     public static double UP_HEIGHT_IN = 44;
+
+    // Memory (step 7).
+    public static double FALL_DROP_IN = 4;           // lost after dropping this far below its highest reading = DOWN
+    public static double NEW_SIGHTING_MS = 500;      // out of view longer than this = the next sighting starts fresh
 
     private enum Cell {
         RED_FAR("Red far"), RED_AUDIENCE("Red audience"),
@@ -93,14 +110,29 @@ public class HiveTagTest extends LinearOpMode {
         return null;
     }
 
+    /** What we last knew about one CELL. */
+    private static class CellMemory {
+        Boolean up = null;                  // null = never seen
+        boolean inView = false;             // seen with a height this loop
+        double peakHeight = Double.NaN;     // highest height during the current sighting
+        double lastHeight = Double.NaN;     // height the last time it was seen
+        long lastSeenMs = 0;
+        String why = "";                    // "live", "out of view" or "lost while falling"
+    }
+
+    private static final int CELLS = Cell.values().length;
+
     // Per CELL, refilled every loop: tags seen, and the sum / count of their heights.
-    private final int[] tagCount = new int[Cell.values().length];
-    private final double[] heightSum = new double[Cell.values().length];
-    private final int[] heightCount = new int[Cell.values().length];
+    private final int[] tagCount = new int[CELLS];
+    private final double[] heightSum = new double[CELLS];
+    private final int[] heightCount = new int[CELLS];
+
+    private final CellMemory[] memory = new CellMemory[CELLS];
 
     @Override
     public void runOpMode() {
         TelemetryManager telemetryM = PanelsTelemetry.INSTANCE.getTelemetry();
+        forgetAll();
 
         Limelight3A limelight = hardwareMap.get(Limelight3A.class, LIMELIGHT_NAME);
         limelight.setPollRateHz(100);
@@ -123,13 +155,26 @@ public class HiveTagTest extends LinearOpMode {
                 pipeline = Math.max(0, pipeline - 1);
                 limelight.pipelineSwitch(pipeline);
             }
+            if (gamepad1.xWasPressed()) forgetAll();
 
             showStatus(telemetryM, limelight, pipeline);
-            showTags(telemetryM, limelight.getLatestResult());
+            readTags(telemetryM, limelight.getLatestResult());
+
+            long now = System.currentTimeMillis();
+            for (Cell cell : Cell.values()) updateMemory(cell, now);
+            showCells(telemetryM, now);
+
+            telemetryM.addLine("----- HIVEs -----");
+            showHive(telemetryM, "Red HIVE", Cell.RED_FAR, Cell.RED_AUDIENCE);
+            showHive(telemetryM, "Blue HIVE", Cell.BLUE_FAR, Cell.BLUE_AUDIENCE);
             telemetryM.update(telemetry);
         }
 
         limelight.stop();
+    }
+
+    private void forgetAll() {
+        for (int i = 0; i < CELLS; i++) memory[i] = new CellMemory();
     }
 
     private void showStatus(TelemetryManager t, Limelight3A limelight, int pipeline) {
@@ -144,10 +189,11 @@ public class HiveTagTest extends LinearOpMode {
         }
     }
 
-    private void showTags(TelemetryManager t, LLResult result) {
-        java.util.Arrays.fill(tagCount, 0);
-        java.util.Arrays.fill(heightSum, 0);
-        java.util.Arrays.fill(heightCount, 0);
+    /** Lists the tags in view and fills tagCount / heightSum / heightCount for this loop. */
+    private void readTags(TelemetryManager t, LLResult result) {
+        Arrays.fill(tagCount, 0);
+        Arrays.fill(heightSum, 0);
+        Arrays.fill(heightCount, 0);
 
         t.addLine("----- Tags -----");
         if (result == null) {
@@ -155,14 +201,15 @@ public class HiveTagTest extends LinearOpMode {
             return;
         }
         double staleness = result.getStaleness();
+        boolean stale = staleness > MAX_STALENESS_MS;
         t.addData("Result age (ms)", String.format("%.0f%s", staleness,
-                staleness > MAX_STALENESS_MS ? "  STALE: feed may be frozen" : ""));
+                stale ? "  STALE: feed may be frozen, tags ignored" : ""));
         t.addData("Latency (ms)", String.format("%.0f",
                 result.getCaptureLatency() + result.getTargetingLatency()));
 
         List<LLResultTypes.FiducialResult> tags = result.getFiducialResults();
-        if (!result.isValid() || tags == null || tags.isEmpty()) {
-            t.addData("Tags", "none in view");
+        if (stale || !result.isValid() || tags == null || tags.isEmpty()) {
+            t.addData("Tags", stale ? "ignored (stale)" : "none in view");
             return;
         }
         t.addData("Tags in view", tags.size());
@@ -189,50 +236,76 @@ public class HiveTagTest extends LinearOpMode {
                 }
             }
         }
+    }
 
+    /** Updates one CELL's memory from this loop's tags (see MEMORY at the top). */
+    private void updateMemory(Cell cell, long now) {
+        int i = cell.ordinal();
+        CellMemory m = memory[i];
+        if (heightCount[i] > 0) {
+            double h = heightSum[i] / heightCount[i];
+            boolean newSighting = !m.inView && now - m.lastSeenMs > NEW_SIGHTING_MS;
+            m.peakHeight = (newSighting || Double.isNaN(m.peakHeight)) ? h : Math.max(m.peakHeight, h);
+            m.lastHeight = h;
+            m.up = h > UP_HEIGHT_IN;
+            m.inView = true;
+            m.lastSeenMs = now;
+            m.why = "live";
+        } else if (m.inView) {
+            // Just went out of view. If it was falling, it's DOWN; otherwise keep what we had.
+            m.inView = false;
+            if (m.lastHeight < m.peakHeight - FALL_DROP_IN) {
+                m.up = false;
+                m.why = "lost while falling";
+            } else {
+                m.why = "out of view";
+            }
+        }
+    }
+
+    private void showCells(TelemetryManager t, long now) {
         t.addLine("----- CELLs (up if higher than " + UP_HEIGHT_IN + " in) -----");
         for (Cell cell : Cell.values()) {
             int i = cell.ordinal();
-            if (tagCount[i] == 0) continue;
-            if (heightCount[i] == 0) {
+            CellMemory m = memory[i];
+            if (tagCount[i] > 0 && heightCount[i] == 0) {
                 t.addData(cell.label, tagCount[i] + " tags, no height: turn on Full 3D (Advanced tab)");
+            } else if (m.up == null) {
+                t.addData(cell.label, "not seen yet");
+            } else if (m.inView) {
+                t.addData(cell.label, String.format("%s  (live, height %.1f in, %d tags)",
+                        m.up ? "UP" : "DOWN", m.lastHeight, heightCount[i]));
             } else {
-                double h = heightSum[i] / heightCount[i];
-                t.addData(cell.label, String.format("%s  (height %.1f in, %d tags)",
-                        h > UP_HEIGHT_IN ? "UP" : "DOWN", h, heightCount[i]));
+                t.addData(cell.label, String.format("%s  (%s %.1f s ago, last height %.1f in)",
+                        m.up ? "UP" : "DOWN", m.why, (now - m.lastSeenMs) / 1000.0, m.lastHeight));
             }
         }
-
-        t.addLine("----- HIVEs -----");
-        showHive(t, "Red HIVE", Cell.RED_FAR, Cell.RED_AUDIENCE);
-        showHive(t, "Blue HIVE", Cell.BLUE_FAR, Cell.BLUE_AUDIENCE);
-    }
-
-    /** TRUE / FALSE if the CELL's tags were seen with a height this loop, null if not. */
-    private Boolean isUp(Cell cell) {
-        int i = cell.ordinal();
-        if (heightCount[i] == 0) return null;
-        return heightSum[i] / heightCount[i] > UP_HEIGHT_IN;
     }
 
     private void showHive(TelemetryManager t, String name, Cell a, Cell b) {
-        Boolean aUp = isUp(a), bUp = isUp(b);
-        if (aUp == null && bUp == null) {
-            t.addData(name, "no CELL with a height in view");
-        } else if (aUp != null && bUp != null) {
-            if (!aUp.equals(bUp)) {
-                t.addData(name, (aUp ? a : b).label + " CELL up  (both CELLs agree)");
+        CellMemory ma = memory[a.ordinal()], mb = memory[b.ordinal()];
+        if (ma.up == null && mb.up == null) {
+            t.addData(name, "not seen yet");
+            return;
+        }
+        if (ma.inView && mb.inView) {
+            if (!ma.up.equals(mb.up)) {
+                t.addData(name, (ma.up ? a : b).label + " CELL up  (live, both CELLs agree)");
             } else {
-                t.addData(name, "both CELLs read " + (aUp ? "UP" : "DOWN")
+                t.addData(name, "both CELLs read " + (ma.up ? "UP" : "DOWN")
                         + ": UP_HEIGHT_IN needs calibrating");
             }
-        } else {
-            Cell seen = aUp != null ? a : b;
-            Cell other = seen == a ? b : a;
-            boolean seenUp = aUp != null ? aUp : bUp;
-            t.addData(name, (seenUp ? seen : other).label + " CELL up  (from the "
-                    + seen.label + " CELL)");
+            return;
         }
+        // Newest information wins: a CELL in view beats a remembered one, then the latest seen.
+        boolean useA = ma.up != null && (mb.up == null || ma.inView
+                || (!mb.inView && ma.lastSeenMs >= mb.lastSeenMs));
+        Cell src = useA ? a : b;
+        Cell other = useA ? b : a;
+        CellMemory m = useA ? ma : mb;
+        Cell upCell = m.up ? src : other;
+        t.addData(name, upCell.label + " CELL up  (" + (m.inView ? "live" : "remembered")
+                + ", from the " + src.label + " CELL)");
     }
 
     /**
