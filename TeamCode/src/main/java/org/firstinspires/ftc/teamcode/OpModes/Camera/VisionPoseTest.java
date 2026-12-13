@@ -57,10 +57,11 @@ public class VisionPoseTest extends LinearOpMode {
     public static int PIPELINE = 4;
     public static double MAX_STALENESS_MS = 100;
 
-    // Where the robot is at play. PLACEHOLDER: tile (4.5, 5.5) = (108, 132) in. Measure the heading.
+    // Where the robot is at play: tile (4.5, 5.5) = (108, 132) in, front facing the blue
+    // side wall (0 deg), so the right-side camera (CAMERA_YAW_DEG -90) looks at the audience.
     public static double START_X_IN = 108;
     public static double START_Y_IN = 132;
-    public static double START_HEADING_DEG = 270;
+    public static double START_HEADING_DEG = 0;
 
     private static final int CELLS = Cell.values().length;
 

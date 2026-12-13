@@ -33,7 +33,7 @@ public class HiveTags {
     public static double CAMERA_PITCH_DEG = 45;      // tilt UP from level (0 = level, 90 = straight up)
     public static double CAMERA_FORWARD_IN = 0;      // lens ahead of the robot center (+) or behind (-)
     public static double CAMERA_LEFT_IN = -6;        // lens left of the robot center (+) or right (-)
-    public static double CAMERA_YAW_DEG = 90;        // way the lens faces: 0 forward, +90 left, -90 right, 180 back
+    public static double CAMERA_YAW_DEG = -90;       // way the lens faces: 0 forward, +90 left, -90 right, 180 back
 
     // =================================================================
     //  UP / DOWN
