@@ -24,8 +24,9 @@ import static org.firstinspires.ftc.teamcode.follower.api.Paths.*;
  * the same waits) but no shooter, no intake and no actions. Only the drivetrain and the
  * Pinpoint are used, so it runs on a bare drive base too.
  *
- * One class for both alliances: BlueClosePaths and RedClosePaths only say which alliance
- * they are, and poses() holds each alliance's poses (red is blue turned 180 degrees).
+ * One class for both alliances: BlueClosePaths only says which alliance it is (a red version
+ * would be the same few lines with Alliance.RED), and poses() holds each alliance's poses
+ * (red is blue turned 180 degrees).
  *
  * The route is a list of legs: each one waits, drives one path, then waits again.
  * Edit the route in route(). Everything below the route runs it and should rarely need changes.

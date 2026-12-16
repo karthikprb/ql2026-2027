@@ -26,9 +26,9 @@ import static org.firstinspires.ftc.teamcode.follower.api.Paths.*;
  * Close auto: shoots the preload at start (flywheels to 2500 RPM, then 3 s of intake feed),
  * waits 2 s, drives to firstStop, waits 3 s, then parks.
  *
- * One class for both alliances: BlueClose and RedClose only say which alliance they are, and
- * poses() holds each alliance's poses. Red is blue turned 180 degrees about the field centre
- * (see Field): blue starts at the far wall facing the audience (270), red starts at the
+ * One class for both alliances: BlueClose only says which alliance it is (a red version
+ * would be the same few lines with Alliance.RED), and poses() holds each alliance's poses.
+ * Red is blue turned 180 degrees about the field centre (see Field): blue starts at the far wall facing the audience (270), red starts at the
  * audience wall facing away (90), and both then drive diagonally to the driver's LEFT and
  * on diagonally further away to park. The red start (47, 8, 90) was measured on the field;
  * the other red poses move the same distances from it as blue's do from blue's start.
