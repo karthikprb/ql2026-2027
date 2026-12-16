@@ -28,9 +28,10 @@ import static org.firstinspires.ftc.teamcode.follower.api.Paths.*;
  *
  * One class for both alliances: BlueClose only says which alliance it is (a red version
  * would be the same few lines with Alliance.RED), and poses() holds each alliance's poses.
- * Red is blue turned 180 degrees about the field centre (see Field): blue starts at the far wall facing the audience (270), red starts at the
- * audience wall facing away (90), and both then drive diagonally to the driver's LEFT and
- * on diagonally further away to park. The red start (47, 8, 90) was measured on the field;
+ * Red is blue turned 180 degrees about the field centre (see Field): blue starts at the far
+ * wall facing the audience (270), red starts at the audience wall facing away (90). Both
+ * drive diagonally forward and to the driver's LEFT to firstStop, then diagonally back and
+ * to the right to park near the start wall. The red start (47, 8, 90) was measured on the field;
  * the other red poses move the same distances from it as blue's do from blue's start.
  *
  * The route is a list of legs: each one waits, drives one path, then waits again.
@@ -59,7 +60,7 @@ public abstract class CloseAuto extends LinearOpMode {
     //  POSES  (one set per alliance; the moves are the same, the field is turned 180 deg)
     //    Blue: facing 270 (toward the audience). Driver's left = +x, forward = -y.
     //    Red:  facing  90 (away from the audience). Driver's left = -x, forward = +y.
-    //    firstStop = start + 25 in left, 17 in forward.  park = firstStop + 10 in left, 54 in forward.
+    //    firstStop = start + 20 in left, 17 in forward.  park = firstStop + 30 in right, 15 in back.
     // =================================================================
     private final PoseFactory p = PoseFactory.degrees();
 
@@ -68,12 +69,12 @@ public abstract class CloseAuto extends LinearOpMode {
     private void poses() {
         if (alliance() == Alliance.BLUE) {
             start     = p.of(95, 137, 270);
-            firstStop = p.of(120, 120, 270);
-            park      = p.of(130, 66, 270);
+            firstStop = p.of(115, 120, 270);
+            park      = p.of(85, 135, 270);
         } else {
             start     = p.of(47, 8, 90);     // measured: the red spot that matches blue's start
-            firstStop = p.of(22, 25, 90);
-            park      = p.of(12, 79, 90);
+            firstStop = p.of(27, 25, 90);
+            park      = p.of(57, 10, 90);
         }
     }
 

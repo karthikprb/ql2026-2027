@@ -54,7 +54,7 @@ public abstract class ClosePathAuto extends LinearOpMode {
     //  POSES  (same as CloseAuto; one set per alliance, the field is turned 180 deg)
     //    Blue: facing 270 (toward the audience). Driver's left = +x, forward = -y.
     //    Red:  facing  90 (away from the audience). Driver's left = -x, forward = +y.
-    //    firstStop = start + 25 in left, 17 in forward.  park = firstStop + 10 in left, 54 in forward.
+    //    firstStop = start + 20 in left, 17 in forward.  park = firstStop + 30 in right, 15 in back.
     // =================================================================
     private final PoseFactory p = PoseFactory.degrees();
 
@@ -63,12 +63,12 @@ public abstract class ClosePathAuto extends LinearOpMode {
     private void poses() {
         if (alliance() == Alliance.BLUE) {
             start     = p.of(95, 137, 270);
-            firstStop = p.of(120, 120, 270);
-            park      = p.of(130, 66, 270);
+            firstStop = p.of(115, 120, 270);
+            park      = p.of(85, 135, 270);
         } else {
             start     = p.of(47, 8, 90);     // measured: the red spot that matches blue's start
-            firstStop = p.of(22, 25, 90);
-            park      = p.of(12, 79, 90);
+            firstStop = p.of(27, 25, 90);
+            park      = p.of(57, 10, 90);
         }
     }
 
